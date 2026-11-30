@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ASCII-BOT</title>
+<style>
+:root{--bg:#000;--fg:#fff;--dim:#777;--panel:#0a0a0a;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+
+:root[data-theme="dark"]{--bg:#000;--fg:#fff;--dim:#777;--panel:#0a0a0a;color-scheme:dark}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace}
+[hidden]{display:none!important}
+.app{max-width:480px;margin:0 auto;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:100%;box-sizing:border-box}
+.top{display:flex;justify-content:space-between;align-items:center;font-weight:bold;letter-spacing:2px}
+button,input{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--fg);border-radius:6px;padding:10px}
+button{cursor:pointer;text-transform:uppercase;letter-spacing:1px}
+button.on,button:active{background:var(--fg);color:var(--bg)}
+#say{min-height:2.6em;border-left:3px solid var(--fg);padding-left:8px;font-size:14px}
+#screen{margin:0;background:var(--panel);border:1px solid var(--dim);border-radius:8px;padding:8px 4px;font-size:min(3.4vw,15px);line-height:1.15;white-space:pre;overflow:hidden;text-align:center;user-select:none;touch-action:manipulation}
+.btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#jump{width:100%;padding:16px;font-size:18px}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+.card{background:var(--bg);border:1px solid var(--fg);border-radius:12px 12px 0 0;width:100%;max-width:480px;max-height:88%;overflow:auto;padding:12px;box-sizing:border-box;padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}
+.row{display:flex;gap:6px;align-items:center;margin:8px 0}
+.row b{flex:1;text-align:center}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal i{font-style:normal;color:var(--dim)}
+.cal button{padding:8px 0}
+.cal .today{border-style:dashed}
+.cal .sel{background:var(--fg);color:var(--bg)}
+.cal .has::after{content:"*";margin-left:1px}
+.row input{min-width:0}
+#tt{flex:1}
+.item{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dotted var(--dim);padding:6px 0}
+.item button{padding:2px 8px}
+small{color:var(--dim)}
+</style></head><body>
+<div class="app">
+  <div class="top"><span>[ASCII-BOT]</span><button id="snd">🔊 on</button></div>
+  <div id="say">&gt; </div>
+  <pre id="screen" aria-live="off"></pre>
+  <button id="jump" hidden>⬆ JUMP</button>
+  <div class="btns">
+    <button data-m="time">Time</button>
+    <button data-m="date">Date</button>
+    <button data-m="tasks">Tasks</button>
+    <button data-m="game">Game</button>
+    <button data-m="joke">Joke</button>
+  </div>
+</div>
+
+<div id="modal" hidden><div class="card">
+  <div class="row"><button id="prev">&lt;</button><b id="mon"></b><button id="next">&gt;</button><button id="close">✕</button></div>
+  <div id="cal" class="cal"></div>
+  <div class="row"><b id="selLabel" style="text-align:left"></b></div>
+  <div class="row"><input type="time" id="tm" value="09:00"><input id="tt" placeholder="new task…"><button id="add">Add</button></div>
+  <div id="list"></div>
+  <small>Tasks stay saved on this device. I’ll remind you out loud when it’s time.</small>
+</div></div>
+
+<script>
+const W=40,H=16,$=s=>document.querySelector(s),scr=$('#screen'),say=$('#say');
+const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+let speakOn=true,mode='hello',start=0,D=[],typeT;
+
+/* ---------- speech + typing ---------- */
+function speak(t){
+  clearInterval(typeT);let i=0;
+  typeT=setInterval(()=>{say.textContent='> '+t.slice(0,++i);if(i>=t.length)clearInterval(typeT)},22);
+  if(!speakOn||!('speechSynthesis' in window))return;
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1.05;u.pitch=1.1;speechSynthesis.speak(u)}catch(e){}
+}
+$('#snd').onclick=e=>{speakOn=!speakOn;e.target.textContent=speakOn?'🔊 on':'🔇 off';if(!speakOn)try{speechSynthesis.cancel()}catch(x){}};
+
+/* ---------- big ASCII digits ---------- */
+const F={'0':['###','#.#','#.#','#.#','###'],'1':['.#.','##.','.#.','.#.','###'],'2':['###','..#','###','#..','###'],'3':['###','..#','###','..#','###'],'4':['#.#','#.#','###','..#','..#'],'5':['###','#..','###','..#','###'],'6':['###','#..','###','#.#','###'],'7':['###','..#','..#','..#','..#'],'8':['###','#.#','###','#.#','###'],'9':['###','#.#','###','..#','###'],':':['.','#','.','#','.'],' ':['...','...','...','...','...']};
+function big(s){const r=['','','','',''];[...s].forEach((c,i)=>{for(let y=0;y<5;y++)r[y]+=(i?'  ':'')+[...F[c][y]].map(p=>p==='#'?'##':'  ').join('')});return r}
+const c=s=>s.length>=W?s.slice(0,W):' '.repeat((W-s.length)>>1)+s;
+
+/* ---------- tasks ---------- */
+let tasks=[];try{tasks=JSON.parse(localStorage.getItem('asciibot-tasks')||'[]')}catch(e){}
+const save=()=>{try{localStorage.setItem('asciibot-tasks',JSON.stringify(tasks))}catch(e){}};
+const todayTasks=()=>tasks.filter(t=>t.d===ymd(new Date())).sort((a,b)=>a.t.localeCompare(b.t));
+
+/* ---------- text scenes (letters form out of noise) ---------- */
+function target(){
+  const d=new Date(),L=Array(H).fill('');
+  if(mode==='hello'){
+    ['*','|','.-------.','| o   o |','|   -   |',"'-------'"].forEach((s,i)=>L[1+i]=c(s));
+    L[9]=c('HI! I AM ASCII-BOT');L[11]=c('pick a button below');
+  }else if(mode==='time'){
+    let h=d.getHours();const ap=h>=12?'PM':'AM';h=h%12||12;
+    L[1]=c('[ TIME ]');
+    big((h<10?' ':'')+h+':'+pad(d.getMinutes())).forEach((s,i)=>L[4+i]=c(s));
+    L[10]=c(pad(d.getSeconds())+' sec  '+ap);L[13]=c(d.toDateString().toUpperCase());
+  }else if(mode==='date'){
+    L[1]=c('[ DATE ]');L[3]=c(d.toLocaleString('en',{weekday:'long'}).toUpperCase());
+    big(String(d.getDate())).forEach((s,i)=>L[5+i]=c(s));
+    L[12]=c(d.toLocaleString('en',{month:'long'}).toUpperCase()+' '+d.getFullYear());
+  }else if(mode==='joke'){
+    const T=Date.now(),e=J.st==='laugh'?'^':(T%3200<180?'-':'O'),
+      mo=J.st==='laugh'?' \\HAHA!/ ':J.st==='talk'?['  \\___/  ','  (   )  ','  (_O_)  '][Math.floor(T/160)%3]:'  \\___/  ';
+    [' .-----------. ','(             )','|   '+e+'     '+e+'   |','|      ^      |','|  '+mo+'  |','(             )',' \'-----------\' '].forEach((s,i)=>L[i]=c(s));
+    wrap(J.s.slice(0,Math.floor(J.n)),38).slice(0,7).forEach((s,i)=>L[8+i]=c(s));
+    if(J.st==='idle')L[15]=c('tap my face for another joke');
+  }else if(mode==='tasks'){
+    L[1]=c('[ TASKS FOR TODAY ]');const t=todayTasks();
+    if(!t.length){L[5]=c('nothing planned!');L[7]=c('tap Date to add some')}
+    t.slice(0,9).forEach((k,i)=>L[3+i]=(' [ ] '+k.t+' '+k.x).slice(0,W));
+  }
+  return L;
+}
+const NZ='01#*+:%&@';
+function textRows(t){
+  const tg=target(),rows=[];
+  for(let y=0;y<H;y++){let r='';
+    for(let x=0;x<W;x++){let ch=(tg[y]||'')[x]||' ';
+      if(ch!==' '&&t<D[y*W+x])ch=NZ[(Math.random()*NZ.length)|0];
+      r+=ch}
+    rows.push(r)}
+  return rows;
+}
+
+/* ---------- galaxy ---------- */
+const stars=[];
+for(let i=0;i<750;i++){const arm=i%3,r=Math.pow(Math.random(),1.5);
+  stars.push({r,a:arm*2.094+r*4.5+(Math.random()-.5)*0.9*(1.1-r),d:r*3200+Math.random()*400})}
+const ramp=' .:-+*#@';
+function galaxyRows(t){
+  const n=new Uint8Array(W*H);
+  for(const s of stars){if(t<s.d)continue;
+    const a=s.a+t*0.0005*(1.3-s.r),
+      x=Math.round(W/2-.5+Math.cos(a)*s.r*(W/2-1)),
+      y=Math.round(H/2-.5+Math.sin(a)*s.r*(H/2-1)*0.9);
+    if(x>=0&&x<W&&y>=0&&y<H)n[y*W+x]++}
+  const rows=[];
+  for(let y=0;y<H;y++){let r='';for(let x=0;x<W;x++)r+=ramp[Math.min(7,n[y*W+x])];rows.push(r)}
+  return rows;
+}
+
+/* ---------- joke face ---------- */
+const JOKES=[['Why do programmers prefer dark mode?','Because light attracts bugs.'],['Why did the developer go broke?','He used up all his cache.'],['How many programmers does it take to change a light bulb?','None. That’s a hardware problem.'],['I would tell you a UDP joke,','but you might not get it.'],['There are 10 kinds of people.','Those who know binary and those who don’t.'],['Why do Java developers wear glasses?','Because they don’t C sharp.'],['A SQL query walks into a bar and asks two tables,','Can I join you?'],['What’s a computer’s favorite snack?','Microchips.'],['I told my computer I needed a break.','Now it won’t stop sending me vacation ads.'],['Why did the scarecrow win an award?','He was outstanding in his field.'],['What do you call a fake noodle?','An impasta.'],['Why can’t you trust atoms?','They make up everything.'],['What did the ocean say to the beach?','Nothing, it just waved.'],['Why did the ASCII bot cross the road?','To get to the other byte.'],['What’s a robot’s favorite music?','Heavy metal.'],['Why did the function break up with the loop?','It needed some space to return.'],['Why is it funny that not false is true?','Because it’s logical.'],['Why was the computer cold?','It left its Windows open.'],['Why do bees have sticky hair?','Because they use honeycombs.'],['I have a joke about recursion.','I have a joke about recursion.']];
+let J={s:'',n:0,st:'idle'},jid=0;
+function wrap(s,w){const o=[];s.split('\n').forEach(p=>{let l='';p.split(' ').forEach(wd=>{if((l+' '+wd).trim().length>w){o.push(l);l=wd}else l=(l+' '+wd).trim()});o.push(l)});return o}
+function voice(t,cb){
+  let done=false;const fin=()=>{if(!done){done=true;cb&&cb()}};
+  if(!speakOn||!('speechSynthesis' in window)){setTimeout(fin,Math.max(1500,t.length*60));return}
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1.0;u.pitch=1.3;u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);setTimeout(fin,t.length*120+4000)}catch(e){fin()}
+}
+function tellJoke(){
+  const id=++jid,[a,b]=JOKES[(Math.random()*JOKES.length)|0],ok=()=>id===jid;
+  clearInterval(typeT);say.textContent='> Okay, listen to this…';
+  J={s:a,n:0,st:'talk'};
+  voice(a,()=>{if(!ok())return;setTimeout(()=>{if(!ok())return;J.s=a+'\n\n'+b;J.st='talk';
+    voice(b,()=>{if(!ok())return;J.st='laugh';voice('Ha ha ha ha!',()=>{if(ok())J.st='idle'})})},700)});
+}
+
+/* ---------- jumping ball game ---------- */
+let g;
+function gameInit(){g={y:0,vy:0,sp:[{x:W}],sc:0,dead:false,run:false,tk:0}}
+function jump(){
+  if(mode!=='game')return;
+  if(g.dead){gameInit();g.run=true;return}
+  g.run=true;if(g.y<=0.01)g.vy=1.5;
+}
+function gameStep(){
+  if(!g.run||g.dead)return;
+  g.tk++;g.sc++;g.vy-=0.3;g.y+=g.vy;if(g.y<=0){g.y=0;g.vy=0}
+  const sp=1+Math.min(g.sc/250,.8);
+  g.sp.forEach(s=>s.x-=sp);g.sp=g.sp.filter(s=>s.x>-3);
+  const last=g.sp[g.sp.length-1];
+  if(!last||last.x<W-(16+Math.random()*12)){g.sp.push({x:W});if(Math.random()<.25)g.sp.push({x:W+3})}
+  for(const s of g.sp)if(s.x<7&&s.x>3.5&&g.y<1.2){g.dead=true;speak(`Ouch! You scored ${Math.floor(g.sc/5)}. Tap to try again.`)}
+}
+function gameRows(){
+  const gr=H-3,G=Array.from({length:H},()=>Array(W).fill(' '));
+  for(let x=0;x<W;x++){G[gr+1][x]='=';G[gr+2][x]=((x+g.tk)%4===0)?'.':' '}
+  g.sp.forEach(s=>{const x=Math.floor(s.x);if(x>=0&&x<W)G[gr][x]='/';if(x+1>=0&&x+1<W)G[gr][x+1]='\\'});
+  G[Math.max(0,gr-Math.round(g.y))][6]=g.dead?'X':'O';
+  const put=(y,s)=>{[...c(s)].forEach((ch,x)=>{if(ch!==' ')G[y][x]=ch})};
+  const sc='SCORE '+Math.floor(g.sc/5);[...sc].forEach((ch,i)=>G[0][W-sc.length-1+i]=ch);
+  if(!g.run){put(5,'TAP / SPACE = JUMP');put(7,'avoid the spikes /\\')}
+  if(g.dead){put(5,'** GAME OVER **');put(7,'tap to retry')}
+  return G.map(r=>r.join(''));
+}
+
+/* ---------- mode switching + loop ---------- */
+const lines={
+  time:()=>{const d=new Date();return `It’s ${d.getHours()%12||12}:${pad(d.getMinutes())} ${d.getHours()>=12?'PM':'AM'}.`},
+  date:()=>`Today is ${new Date().toLocaleString('en',{weekday:'long',month:'long',day:'numeric'})}. Pick a day to plan.`,
+  tasks:()=>{const n=todayTasks().length;return n?`You have ${n} task${n>1?'s':''} today.`:'Nothing planned today. Add something!'},
+  game:()=>'Jump over the spikes. Tap to start!',
+  galaxy:()=>'Watch the stars form a galaxy…'
+};
+function setMode(m){
+  mode=m;jid++;start=performance.now();
+  D=Array.from({length:W*H},()=>Math.random()*1400);
+  document.querySelectorAll('[data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+  $('#jump').hidden=m!=='game';
+  if(m==='game')gameInit();
+  if(m==='joke')tellJoke();else speak(lines[m]());
+  if(m==='date')openModal();
+}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>setMode(b.dataset.m));
+scr.addEventListener('pointerdown',()=>{jump();if(mode==='joke')tellJoke()});$('#jump').addEventListener('pointerdown',e=>{e.preventDefault();jump()});
+addEventListener('keydown',e=>{if(e.code==='Space'&&mode==='game'&&$('#modal').hidden){e.preventDefault();jump()}});
+setInterval(()=>{
+  const t=performance.now()-start;let rows;
+  if(mode==='game'){gameStep();rows=gameRows()}
+  else if(mode==='joke'){J.n+=1.5;rows=textRows(t)}
+  else rows=textRows(t);
+  scr.textContent=rows.join('\n');
+},50);
+
+/* ---------- calendar popup ---------- */
+let sel=ymd(new Date()),cy,cm;
+function openModal(){const d=new Date(sel+'T00:00');cy=d.getFullYear();cm=d.getMonth();$('#modal').hidden=false;renderCal();renderList()}
+$('#close').onclick=()=>$('#modal').hidden=true;
+$('#modal').addEventListener('pointerdown',e=>{if(e.target.id==='modal')$('#modal').hidden=true});
+$('#prev').onclick=()=>{cm--;if(cm<0){cm=11;cy--}renderCal()};
+$('#next').onclick=()=>{cm++;if(cm>11){cm=0;cy++}renderCal()};
+function renderCal(){
+  $('#mon').textContent=new Date(cy,cm,1).toLocaleString('en',{month:'long',year:'numeric'});
+  const el=$('#cal');el.textContent='';
+  'SMTWTFS'.split('').forEach(l=>{const i=document.createElement('i');i.textContent=l;el.append(i)});
+  const first=new Date(cy,cm,1).getDay(),n=new Date(cy,cm+1,0).getDate();
+  for(let i=0;i<first;i++)el.append(document.createElement('span'));
+  for(let d=1;d<=n;d++){
+    const k=ymd(new Date(cy,cm,d)),b=document.createElement('button');
+    b.textContent=d;
+    if(k===ymd(new Date()))b.classList.add('today');
+    if(k===sel)b.classList.add('sel');
+    if(tasks.some(t=>t.d===k))b.classList.add('has');
+    b.onclick=()=>{sel=k;renderCal();renderList()};
+    el.append(b);
+  }
+}
+function renderList(){
+  $('#selLabel').textContent='Plan for '+sel;
+  const el=$('#list');el.textContent='';
+  tasks.filter(t=>t.d===sel).sort((a,b)=>a.t.localeCompare(b.t)).forEach(t=>{
+    const r=document.createElement('div');r.className='item';
+    const s=document.createElement('span');s.textContent=t.t+'  '+t.x;
+    const x=document.createElement('button');x.textContent='✕';
+    x.onclick=()=>{tasks=tasks.filter(k=>k.id!==t.id);save();renderCal();renderList()};
+    r.append(s,x);el.append(r);
+  });
+}
+$('#add').onclick=()=>{
+  const x=$('#tt').value.trim();if(!x)return;
+  tasks.push({id:Date.now(),d:sel,t:$('#tm').value||'09:00',x});
+  save();$('#tt').value='';renderCal();renderList();speak('Added: '+x);
+};
+
+/* ---------- reminders ---------- */
+setInterval(()=>{
+  const n=new Date(),hm=pad(n.getHours())+':'+pad(n.getMinutes());
+  tasks.forEach(t=>{if(!t.n&&t.d===ymd(n)&&t.t===hm){t.n=true;save();speak('Reminder: '+t.x)}});
+},15000);
+
+setMode('hello');
+</script></body></html>
